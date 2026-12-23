@@ -17,6 +17,7 @@ import time
 import webbrowser
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -49,9 +50,28 @@ FEEDS = [
     ("Google News 라리가", google_en("La Liga transfer news when:2d")),
     ("Google News 세리에A", google_en("Serie A transfer news when:2d")),
     ("Google News 분데스리가", google_en("Bundesliga transfer news when:2d")),
+    ("구글뉴스 로마노", google_ko("로마노 이적 축구 when:3d")),
+    ("Google News Romano", google_en("intitle:Romano football transfer when:2d")),
+    ("Google News Ornstein", google_en("intitle:Ornstein football transfer when:3d")),
+    ("Google News 독일·이탈리아 기자", google_en('(intitle:Plettenberg OR intitle:"Di Marzio" OR intitle:Moretto) transfer when:3d')),
+    ("The Athletic", "https://www.nytimes.com/athletic/rss/football/"),
+    ("Sky Sports", "https://www.skysports.com/rss/11095"),
+    ("David Ornstein (Bluesky)", "bsky:david-ornstein.bsky.social"),
     ("The Guardian", "https://www.theguardian.com/football/transfer-window/rss"),
     ("BBC Sport", "https://feeds.bbci.co.uk/sport/football/rss.xml"),
 ]
+
+# 공신력 있는 매체. 이름이 비슷한 다른 매체(The Times of India 등)는 제외
+TRUSTED_RE = re.compile(
+    r"The Athletic.*|The New York Times|BBC.*|Sky Sports?|Sky Sport Deutschland|The Guardian|The Telegraph|The Times|thetimes\.com"
+    r"|Reuters|AP News|Associated Press|ESPN.*|kicker.*|Gianluca ?Di ?Marzio.*|L'[EÉ]quipe|David Ornstein \(Bluesky\)", re.I)
+# 기자: 제목에 이름이 나오면 '인용', 본인 계정의 글이면 '직접'
+REPORTERS = {
+    "로마노": "로마노|Romano", "온스테인": "온스[테타]인|온스틴|Ornstein",
+    "디 마르지오": "디 ?마르[지치]오|Di ?Marzio", "플레텐베르크": "플레텐[베버]르[크그]|Plettenberg",
+    "모레토": "모레토|Moretto",
+}
+REPORTER_RE = {name: re.compile(p, re.I) for name, p in REPORTERS.items()}
 
 # 마감 시각은 UTC. 2027년 겨울 이적시장 보도 기준이며 변경될 수 있음
 DEADLINES = [
@@ -135,13 +155,13 @@ CLUB_RE = [(league, name, re.compile(rf"(?<![가-힣])(?:{ko})|(?<!\w)(?:{en})(?
 STAGES = [(key, re.compile(words, re.I)) for key, words in [
     ("off", r"무산|결렬|사실 ?무근|거절|거부|이적 ?불가|잔류|재계약|collapse|reject|turn(s|ed) down|not for sale|rules? out|new (contract|deal) at"),
     ("close", r"임박|합의|메디컬|메디칼|히어 ?위 ?고|HERE WE GO|초읽기|눈앞|근접|막바지|close to|closing in|set to (sign|join)"
-              r"|agree(s|d|ment)?\b|medical|on the verge|imminent"),
+              r"|agree(s|d|ment)?\b|medical|on the verge|imminent|finali[sz]ing"),
     ("official", r"오피셜|공식 ?발표|공식 ?영입|영입 ?(완료|확정|발표)|이적 ?(완료|확정)|입단|\bofficial\b|complet\w+ (the )?(signing|move|transfer|deal)"
                  r"|\bsigns? (for|from)\b|confirm\w* (the )?(signing|transfer|arrival)|\bunveil"),
 ]]
 TRANSFER_RE = re.compile(
     r"이적|영입|임대|입단|오피셜|방출|결별|러브콜|바이아웃|재계약|히어 ?위 ?고"
-    r"|transfer|\bsign(s|ed|ing|ings)?\b|\bloan|\bbid\b|\bmove (for|to)\b|\bjoins?\b|here we go|release clause|\btarget(s|ing)?\b", re.I)
+    r"|transfer|\bsign(s|ed|ing|ings)?\b|\bloan|\bbid\b|\bmove (for|to)\b|\bjoins?\b|here we go|\bdeal (for|to)\b|\btalks\b|release clause|\btarget(s|ing)?\b", re.I)
 EXCLUDE_RE = re.compile(
     r"K리그|야구|배구|농구|KBO|MLB|메이저리그(?! ?사커)|NBA|NFL|NHL|\bcollege\b|transfer portal|\brugby\b|\bcricket\b", re.I)
 
@@ -191,6 +211,26 @@ united city real manager boss close set agree agreed agreement medical official 
 PARTICLE_RE = re.compile(r"(?<=[가-힣]{2})(으로|에서|에게|까지|부터|은|는|이|가|을|를|의|와|과|로|도|에)$")
 
 
+def parse_bluesky(data, feed_name, handle):
+    items = []
+    for entry in json.loads(data).get("feed", []):
+        post = entry.get("post", {})
+        if "reason" in entry or post.get("author", {}).get("handle") != handle:
+            continue  # 다른 사람 글의 재게시는 제외
+        text = " ".join(post.get("record", {}).get("text", "").split())
+        if not TRANSFER_RE.search(text) or EXCLUDE_RE.search(text):
+            continue
+        try:
+            when = datetime.fromisoformat(post["record"]["createdAt"].replace("Z", "+00:00")).timestamp()
+        except (KeyError, ValueError):
+            continue
+        items.append({
+            "title": text if len(text) <= 140 else text[:139].rstrip() + "…",
+            "link": f"https://bsky.app/profile/{handle}/post/{post['uri'].rsplit('/', 1)[-1]}",
+            "source": feed_name, "time": int(min(when, time.time()))})
+    return items
+
+
 def words(title):
     return {PARTICLE_RE.sub("", w) for w in re.findall(r"[^\W_]{2,}", title.lower())}
 
@@ -220,6 +260,15 @@ def group(items):
             groups.append({**item, "stage": stage, "clubs": clubs, "more": [], "_w": w, "_k": keys})
     for g in groups:
         del g["_w"], g["_k"]
+        every = [g, *g["more"]]
+        g["trusted"] = list(dict.fromkeys(i["source"] for i in every if TRUSTED_RE.fullmatch(i["source"])))
+        g["reporters"] = {}
+        for i in every:
+            for name, pattern in REPORTER_RE.items():
+                if pattern.search(i["source"]):
+                    g["reporters"][name] = "직접"
+                elif pattern.search(i["title"]):
+                    g["reporters"].setdefault(name, "인용")
         g["media"] = len({g["source"], *(m["source"] for m in g["more"])})
     return groups
 
@@ -244,9 +293,14 @@ class Store:
             def fetch(feed):
                 name, url = feed
                 try:
+                    handle = url[5:] if url.startswith("bsky:") else ""
+                    if handle:
+                        url = ("https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed"
+                               f"?actor={handle}&limit=50&filter=posts_no_replies")
                     req = Request(url, headers={"User-Agent": "Mozilla/5.0 (personal feed reader)"})
                     with urlopen(req, timeout=20) as r:
-                        return name, parse_feed(r.read(5_000_000), name), None
+                        data = r.read(5_000_000)
+                    return name, parse_bluesky(data, name, handle) if handle else parse_feed(data, name), None
                 except Exception as e:  # 한 소스가 실패해도 나머지는 계속
                     return name, [], str(e) or type(e).__name__
             with ThreadPoolExecutor(4) as pool:
@@ -285,7 +339,7 @@ class Store:
         with self.lock:
             return {"items": self.groups, "updated": self.updated, "errors": self.errors,
                     "loading": self.busy.locked(), "deadlines": DEADLINES,
-                    "clubs": {k: list(v) for k, v in CLUBS.items()}}
+                    "reporters": list(REPORTERS), "clubs": {k: list(v) for k, v in CLUBS.items()}}
 
 
 PAGE = r"""<!doctype html>
@@ -310,6 +364,9 @@ button{cursor:pointer}button[aria-pressed=true]{background:var(--fg);color:var(-
 article{position:relative;overflow:hidden;background:var(--glass);border-radius:14px;padding:12px 14px 12px 20px;margin:0 -4px 10px}
 .stripe{position:absolute;inset:0 auto 0 0;width:7px;background:var(--line)}
 .chip{color:#fff;border-radius:6px;padding:0 7px;font-weight:600;font-size:13px;line-height:21px}
+.star{background:#ffd35c;color:#3a2a00;border-radius:6px;padding:0 7px;font-weight:700;font-size:13px;line-height:21px}
+.rep{border:1px solid currentColor;color:var(--fg);border-radius:6px;padding:0 6px;font-weight:600;font-size:13px;line-height:19px}
+#rep{flex:none}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
 .tr{width:auto;min-height:38px;padding:4px 12px;font-size:14px;margin-top:4px}.ko{margin:2px 0 4px;overflow-wrap:anywhere}.ko a{color:var(--blue);font-size:14px;white-space:nowrap}
 .meta{font-size:14px;color:var(--sub);display:flex;flex-wrap:wrap;gap:4px 10px}
@@ -324,12 +381,12 @@ details{font-size:14px;color:var(--sub);margin-top:4px}summary{cursor:pointer;pa
 <div class="bar scroll" id="tabs"></div>
 <div class="bar"><select id="league" aria-label="리그"></select><select id="club" aria-label="구단"></select>
 <input id="q" type="search" placeholder="선수 검색" aria-label="검색"></div>
-<div class="bar scroll"><button id="addfav" hidden></button><button id="hot" aria-pressed="false">화제순</button><button id="ko" aria-pressed="false">한국어만</button><button id="fav" aria-pressed="false">관심 구단만</button></div>
+<div class="bar scroll"><button id="addfav" hidden></button><button id="trust" aria-pressed="false">★ 공신력만</button><select id="rep" aria-label="기자"></select><button id="hot" aria-pressed="false">화제순</button><button id="ko" aria-pressed="false">한국어만</button><button id="fav" aria-pressed="false">관심 구단만</button></div>
 </div><main id="list"></main><p id="empty" hidden></p>
 <script>
 const $=id=>document.getElementById(id),NAMES={official:'오피셜',close:'합의·임박',rumour:'이적설',off:'무산·잔류'};
 const STATIC=false;
-let D=null,tab='',onlyFav=false,onlyKo=false,hot=false,limit=60,favs=[];
+let D=null,tab='',onlyFav=false,onlyKo=false,hot=false,onlyTrust=false,limit=60,favs=[];
 try{favs=JSON.parse(localStorage.getItem('favs'))||[];onlyKo=localStorage.getItem('ko')==='1'}catch(e){}
 const LEAGUE={'프리미어리그':'var(--pl)','라리가':'var(--ll)','세리에A':'var(--sa)','분데스리가':'var(--bl)'};
 const done={},isKo=t=>/[가-힣]/.test(t);
@@ -363,23 +420,26 @@ function deadlines(){
 function draw(){
   if(!D)return;
   const l=$('league').value,c=$('club').value,q=$('q').value.trim().toLowerCase();
-  const base=D.items.filter(i=>(!l||i.clubs.some(x=>x[0]===l))&&(!c||i.clubs.some(x=>x[1]===c))
+  const rp=$('rep').value;
+  const base=D.items.filter(i=>(!onlyTrust||i.trusted.length||Object.values(i.reporters).includes('직접'))&&(!rp||i.reporters[rp])&&(!l||i.clubs.some(x=>x[0]===l))&&(!c||i.clubs.some(x=>x[1]===c))
     &&(!onlyKo||[i,...i.more].some(x=>/[가-힣]/.test(x.title)))&&(!onlyFav||i.clubs.some(x=>favs.includes(x[1])))&&(!q||[i,...i.more].some(x=>x.title.toLowerCase().includes(q))));
   $('tabs').textContent='';
   for(const k of['','official','close','rumour','off']){
     const b=el('button','',(k?NAMES[k]:'전체')+' '+base.filter(i=>!k||i.stage===k).length);
     b.setAttribute('aria-pressed',k===tab);b.onclick=()=>{tab=k;limit=60;draw()};$('tabs').append(b);
   }
-  $('fav').setAttribute('aria-pressed',onlyFav);$('ko').setAttribute('aria-pressed',onlyKo);$('hot').setAttribute('aria-pressed',hot);$('addfav').hidden=!c;
+  $('fav').setAttribute('aria-pressed',onlyFav);$('ko').setAttribute('aria-pressed',onlyKo);$('hot').setAttribute('aria-pressed',hot);$('trust').setAttribute('aria-pressed',onlyTrust);$('addfav').hidden=!c;
   $('addfav').textContent=c+(favs.includes(c)?' 관심 해제':' 관심 등록');
   const rows=base.filter(i=>!tab||i.stage===tab),open=new Set([...document.querySelectorAll('details[open]')].map(d=>d.dataset.k));
   if(hot)rows.sort((a,b)=>b.media-a.media||b.time-a.time);
   $('list').textContent='';
   for(const g of rows.slice(0,limit)){
-    const all=[g,...g.more],top=(onlyKo&&all.find(x=>/[가-힣]/.test(x.title)))||g;
+    const all=[g,...g.more],top=(onlyTrust&&all.find(x=>g.trusted.includes(x.source)))||(onlyKo&&all.find(x=>/[가-힣]/.test(x.title)))||g;
     const i={...g,title:top.title,link:top.link,source:top.source,time:top.time,more:all.filter(x=>x!==top)};
     const a=el('article'),m=el('div','meta');
-    m.append(el('span','stage '+i.stage,NAMES[i.stage]),el('span','',ago(i.time)),el('span','',i.source));
+    m.append(el('span','stage '+i.stage,NAMES[i.stage]),el('span','',ago(i.time)),...(g.trusted.includes(i.source)?[]:[el('span','',i.source)]));
+    if(g.trusted.length)m.append(el('span','star','★ '+g.trusted.slice(0,2).join(', ')+(g.trusted.length>2?' 외':'')));
+    for(const[n,k]of Object.entries(g.reporters))m.append(el('span','rep',n+' '+k));
     if(i.media>1)m.append(el('span','hot',i.media+'개 매체'));for(const[l,n]of i.clubs){const c=el('span','chip',n);c.style.background=LEAGUE[l]||'#59635d';m.append(c)}
     const ls=[...new Set(i.clubs.map(x=>x[0]).filter(Boolean))].map(l=>LEAGUE[l]),st=el('i','stripe');
     if(ls.length)st.style.background=ls.length<2?ls[0]:'linear-gradient('+ls.map((c,k)=>c+' '+k/ls.length*100+'% '+(k+1)/ls.length*100+'%').join(',')+')';
@@ -396,14 +456,14 @@ function draw(){
 async function load(){
   try{
     const r=await fetch(STATIC?'news.json?t='+Math.floor(Date.now()/6e4):'/api/news'),first=!D;if(!r.ok)throw 0;D=await r.json();
-    if(first){options($('league'),'모든 리그',Object.keys(D.clubs));clubs()}
+    if(first){options($('league'),'모든 리그',Object.keys(D.clubs));options($('rep'),'모든 기자',D.reporters);clubs()}
     $('status').textContent=(D.loading?'가져오는 중… ':'')+(D.updated?ago(D.updated)+' 갱신':'')+(D.errors.length?' · 실패한 소스: '+D.errors.join(', '):'');
     deadlines();draw();if(D.loading)setTimeout(load,2000);
   }catch(e){$('status').textContent=STATIC?'기사를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.':'프로그램에 연결할 수 없습니다. 실행 중인지 확인해 주세요.'}
 }
 $('refresh').onclick=async()=>{if(STATIC)return load();try{await fetch('/api/refresh',{method:'POST'})}catch(e){}setTimeout(load,300)};
 $('league').onchange=()=>{clubs();limit=60;draw()};$('club').onchange=$('q').oninput=()=>{limit=60;draw()};
-$('ko').onclick=()=>{onlyKo=!onlyKo;try{localStorage.setItem('ko',onlyKo?'1':'0')}catch(e){}draw()};$('hot').onclick=()=>{hot=!hot;limit=60;draw()};
+$('ko').onclick=()=>{onlyKo=!onlyKo;try{localStorage.setItem('ko',onlyKo?'1':'0')}catch(e){}draw()};$('trust').onclick=()=>{onlyTrust=!onlyTrust;limit=60;draw()};$('rep').onchange=()=>{limit=60;draw()};$('hot').onclick=()=>{hot=!hot;limit=60;draw()};
 $('fav').onclick=()=>{onlyFav=!onlyFav;draw()};
 $('addfav').onclick=()=>{const c=$('club').value;favs=favs.includes(c)?favs.filter(x=>x!==c):[...favs,c];try{localStorage.setItem('favs',JSON.stringify(favs))}catch(e){}draw()};
 load();setInterval(load,STATIC?600000:60000);
