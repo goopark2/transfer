@@ -27,6 +27,7 @@ PORT = 8770
 REFRESH_MINUTES = 15
 KEEP_DAYS = 40
 DATA_FILE = Path(__file__).resolve().parent / "transfer_news.json"
+BACKGROUND = Path(__file__).resolve().parent / "bg.jpg"  # 배경 사진. 없으면 단색 배경
 
 
 def google_ko(q):
@@ -291,38 +292,60 @@ PAGE = r"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>이적시장</title>
 <style>
-:root{color-scheme:light dark;--bg:#f3f5f2;--card:#fff;--fg:#18201b;--sub:#5b665f;--line:#d8ded9;--green:#0b6b3a;--amber:#8a5200;--blue:#2457a6;--grey:#5b665f}
-@media(prefers-color-scheme:dark){:root{--bg:#121614;--card:#1c221f;--fg:#e9eeea;--sub:#9eaaa2;--line:#303833;--green:#6fd39a;--amber:#f0b45c;--blue:#8fb8f5;--grey:#9eaaa2}}
+:root{color-scheme:light dark;--bg:#f3f5f2;--card:#fff;--fg:#18201b;--sub:#5b665f;--line:#d8ded9;--green:#0b6b3a;--amber:#8a5200;--blue:#2457a6;--grey:#5b665f;--glass:rgba(255,255,255,.8);--photo:.38;--pl:#6a2c9e;--ll:#b04a00;--sa:#1559ad;--bl:#b8162c}
+@media(prefers-color-scheme:dark){:root{--bg:#121614;--card:#1c221f;--fg:#e9eeea;--sub:#9eaaa2;--line:#303833;--green:#6fd39a;--amber:#f0b45c;--blue:#8fb8f5;--grey:#b4beb7;--glass:rgba(22,28,25,.8);--photo:.34;--pl:#8c4cc4;--ll:#b85510;--sa:#2b6fc4;--bl:#c9303f}}
+html{background:var(--bg)}
+body::before{content:"";position:fixed;inset:0 0 auto;height:100lvh;z-index:-1;background:url(bg.jpg) 50% 57%/cover no-repeat;opacity:var(--photo)}
 *{box-sizing:border-box}[hidden]{display:none!important}
-body{margin:0 auto;padding:20px 16px 60px;max-width:760px;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,"Malgun Gothic",sans-serif}
+body{margin:0 auto;padding:20px 16px 60px;max-width:760px;color:var(--fg);font:16px/1.5 system-ui,"Malgun Gothic",sans-serif}
+#top{background:var(--glass);border-radius:14px;padding:14px 14px 6px;margin:0 -4px 12px}
 header{display:flex;justify-content:space-between;align-items:center;gap:12px}h1{font-size:26px;margin:0}
 button,select,input{font:inherit;min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);min-width:0}
 button{cursor:pointer}button[aria-pressed=true]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
 #status{color:var(--sub);font-size:14px;margin:2px 0 6px;overflow-wrap:anywhere}
 #dead{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:14px;color:var(--sub);margin:0 0 12px}#dead b{color:var(--fg);font-variant-numeric:tabular-nums}
 .bar{display:flex;gap:8px;margin-bottom:8px}.bar select,.bar input{flex:1 1 0;padding:8px 10px}
-.scroll{overflow-x:auto;scrollbar-width:none;margin-inline:-16px;padding-inline:16px}.scroll::-webkit-scrollbar{display:none}.scroll button{flex:none}
+.scroll{overflow-x:auto;scrollbar-width:none;margin-inline:-14px;padding-inline:14px}.scroll::-webkit-scrollbar{display:none}.scroll button{flex:none}
 .hot{font-weight:700;color:var(--fg)}
-article{padding:14px 0;border-bottom:1px solid var(--line)}
+article{position:relative;overflow:hidden;background:var(--glass);border-radius:14px;padding:12px 14px 12px 20px;margin:0 -4px 10px}
+.stripe{position:absolute;inset:0 auto 0 0;width:7px;background:var(--line)}
+.chip{color:#fff;border-radius:6px;padding:0 7px;font-weight:600;font-size:13px;line-height:21px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+.tr{width:auto;min-height:38px;padding:4px 12px;font-size:14px;margin-top:4px}.ko{margin:2px 0 4px;overflow-wrap:anywhere}.ko a{color:var(--blue);font-size:14px;white-space:nowrap}
 .meta{font-size:14px;color:var(--sub);display:flex;flex-wrap:wrap;gap:4px 10px}
 .stage{font-weight:700}.official{color:var(--green)}.close{color:var(--amber)}.rumour{color:var(--blue)}.off{color:var(--grey)}
 article>a{display:block;font-size:18px;font-weight:600;color:var(--fg);text-decoration:none;margin:3px 0;overflow-wrap:anywhere}a:hover{text-decoration:underline}
 details{font-size:14px;color:var(--sub);margin-top:4px}summary{cursor:pointer;padding:6px 0}details a{color:inherit;display:block;padding:5px 0;overflow-wrap:anywhere}
-#empty{color:var(--sub);padding:30px 0}
+#empty{background:var(--glass);border-radius:14px;padding:24px 16px}
 </style></head><body>
-<header><h1>이적시장</h1><button id="refresh">새로고침</button></header>
+<div id="top"><header><h1>이적시장</h1><button id="refresh">새로고침</button></header>
 <p id="status" role="status">불러오는 중…</p>
 <section id="dead" aria-label="마감까지 남은 시간"></section>
 <div class="bar scroll" id="tabs"></div>
 <div class="bar"><select id="league" aria-label="리그"></select><select id="club" aria-label="구단"></select>
 <input id="q" type="search" placeholder="선수 검색" aria-label="검색"></div>
 <div class="bar scroll"><button id="addfav" hidden></button><button id="hot" aria-pressed="false">화제순</button><button id="ko" aria-pressed="false">한국어만</button><button id="fav" aria-pressed="false">관심 구단만</button></div>
-<main id="list"></main><p id="empty" hidden></p>
+</div><main id="list"></main><p id="empty" hidden></p>
 <script>
 const $=id=>document.getElementById(id),NAMES={official:'오피셜',close:'합의·임박',rumour:'이적설',off:'무산·잔류'};
 const STATIC=false;
 let D=null,tab='',onlyFav=false,onlyKo=false,hot=false,limit=60,favs=[];
 try{favs=JSON.parse(localStorage.getItem('favs'))||[];onlyKo=localStorage.getItem('ko')==='1'}catch(e){}
+const LEAGUE={'프리미어리그':'var(--pl)','라리가':'var(--ll)','세리에A':'var(--sa)','분데스리가':'var(--bl)'};
+const done={},isKo=t=>/[가-힣]/.test(t);
+async function translate(title,box,btn){
+  const g=()=>{const a=el('a','','구글 번역으로 보기');a.href='https://translate.google.com/?sl=auto&tl=ko&op=translate&text='+encodeURIComponent(title);a.target='_blank';a.rel='noopener noreferrer';return a};
+  box.hidden=false;btn.disabled=true;box.textContent='번역 중…';
+  try{
+    if(!done[title]){
+      const r=await fetch('https://api.mymemory.translated.net/get?langpair=en|ko&q='+encodeURIComponent(title),{signal:AbortSignal.timeout(10000)});
+      const d=await r.json(),t=d.responseData&&d.responseData.translatedText;
+      if(!r.ok||String(d.responseStatus)!=='200'||!t||!isKo(t))throw 0;
+      done[title]=new DOMParser().parseFromString(t,'text/html').body.textContent;
+    }
+    box.textContent=done[title]+' ';box.append(g());btn.hidden=true;
+  }catch(e){box.textContent='지금은 바로 번역할 수 없습니다. ';box.append(g());btn.disabled=false}
+}
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
 const ago=t=>{const m=Math.max(0,Math.floor(Date.now()/6e4-t/60));return m<1?'방금':m<60?m+'분 전':m<1440?Math.floor(m/60)+'시간 전':Math.floor(m/1440)+'일 전'};
 const link=i=>{const a=el('a','',i.title);a.href=i.link;a.target='_blank';a.rel='noopener noreferrer';return a};
@@ -331,7 +354,7 @@ function clubs(){const l=$('league').value;options($('club'),'모든 구단',l?D
 function deadlines(){
   $('dead').textContent='';
   for(const[n,t]of D.deadlines){
-    const d=new Date(t),ms=d-Date.now(),h=Math.floor(ms/36e5),x=el('span','',n+' ');
+    const d=new Date(t),ms=d-Date.now(),h=Math.floor(ms/36e5),x=el('span'),o=el('i','dot');o.style.background=LEAGUE[n];x.append(o,n+' ');
     x.append(el('b','',ms<=0?'마감':h>=48?'D-'+Math.floor(h/24):h+'시간 '+Math.floor(ms%36e5/6e4)+'분'));
     x.title='한국 시간 '+d.toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})+' 마감';
     $('dead').append(x);
@@ -357,8 +380,11 @@ function draw(){
     const i={...g,title:top.title,link:top.link,source:top.source,time:top.time,more:all.filter(x=>x!==top)};
     const a=el('article'),m=el('div','meta');
     m.append(el('span','stage '+i.stage,NAMES[i.stage]),el('span','',ago(i.time)),el('span','',i.source));
-    if(i.media>1)m.append(el('span','hot',i.media+'개 매체'));if(i.clubs.length)m.append(el('span','',i.clubs.map(x=>x[1]).join(' · ')));
-    a.append(m,link(i));
+    if(i.media>1)m.append(el('span','hot',i.media+'개 매체'));for(const[l,n]of i.clubs){const c=el('span','chip',n);c.style.background=LEAGUE[l]||'#59635d';m.append(c)}
+    const ls=[...new Set(i.clubs.map(x=>x[0]).filter(Boolean))].map(l=>LEAGUE[l]),st=el('i','stripe');
+    if(ls.length)st.style.background=ls.length<2?ls[0]:'linear-gradient('+ls.map((c,k)=>c+' '+k/ls.length*100+'% '+(k+1)/ls.length*100+'%').join(',')+')';
+    a.append(st,m,link(i));
+    if(!isKo(i.title)){const p=el('p','ko'),b=el('button','tr','한국어로 번역');p.hidden=true;p.lang='ko';b.onclick=()=>translate(i.title,p,b);a.append(p,b);if(done[i.title])translate(i.title,p,b)}
     if(i.more.length){const d=el('details');d.dataset.k=g.link;d.open=open.has(g.link);d.append(el('summary','','비슷한 기사 '+i.more.length+'건'));
       i.more.forEach(x=>{const y=link(x);y.append(' ('+x.source+', '+ago(x.time)+')');d.append(y)});a.append(d)}
     $('list').append(a);
@@ -395,9 +421,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def reply(self, status, body, kind):
-        body = body.encode("utf-8")
+        if isinstance(body, str):
+            body, kind = body.encode("utf-8"), kind + "; charset=utf-8"
         self.send_response(status)
-        self.send_header("Content-Type", kind + "; charset=utf-8")
+        self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -409,6 +436,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(403, "forbidden", "text/plain")
         elif (method, self.path) == ("GET", "/"):
             self.reply(200, PAGE, "text/html")
+        elif (method, self.path) == ("GET", "/bg.jpg") and BACKGROUND.exists():
+            self.reply(200, BACKGROUND.read_bytes(), "image/jpeg")
         elif (method, self.path) == ("GET", "/api/news"):
             self.reply(200, json.dumps(store.snapshot(), ensure_ascii=False), "application/json")
         elif (method, self.path) == ("POST", "/api/refresh"):
@@ -444,6 +473,8 @@ def build(folder):
     data = {**s.snapshot(), "loading": False, "errors": [e.split(":")[0] for e in s.errors]}
     (out / "news.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     (out / "index.html").write_text(PAGE.replace("const STATIC=false", "const STATIC=true"), encoding="utf-8")
+    if BACKGROUND.exists():
+        (out / "bg.jpg").write_bytes(BACKGROUND.read_bytes())
     print(f"완료: 소식 {len(s.groups)}건")
 
 
